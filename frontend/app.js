@@ -1,9 +1,37 @@
 // ─── CONFIG ────────────────────────────────────────────────
 const API_BASE = 'https://rent-flow-backend.onrender.com/api';
 
+const PERIODS = ['lastMonth', 'thisMonth', 'lastQuarter', 'thisQuarter', 'lastYear', 'thisYear'];
+
+// Navy, green, and slate — matched to the LevelUp launch palette.
+const CHART_COLORS = [
+  '#0E182C',
+  '#22C55E',
+  '#1E4E8C',
+  '#64748B',
+  '#86EFAC',
+  '#94A3B8',
+  '#334E6F',
+  '#166534'
+];
+
+const CHART_FONT = { family: "'DM Sans', sans-serif", size: 12 };
+const TICK_COLOR = '#5c6b80';
+const GRID_COLOR = '#e6ecf2';
+
 // ─── CHART INSTANCES ───────────────────────────────────────
 let productChart = null;
 let typeChart = null;
+let productChartData = null;
+let typeChartData = null;
+let chartMode = null;
+let loadToken = 0;
+
+if (window.Chart) {
+  Chart.defaults.font.family = "'DM Sans', sans-serif";
+  Chart.defaults.color = TICK_COLOR;
+  Chart.defaults.animation = false;
+}
 
 // ─── FORMAT HELPERS ────────────────────────────────────────
 function formatCurrency(num) {
@@ -13,7 +41,32 @@ function formatCurrency(num) {
 function formatDate(dateStr) {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function transactionLabel(count) {
+  const n = Number(count) || 0;
+  return `${n} transaction${n === 1 ? '' : 's'}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function statusKey(status) {
+  const key = String(status || 'pending').toLowerCase();
+  if (key === 'completed' || key === 'pending' || key === 'refunded') return key;
+  return 'pending';
+}
+
+function isCompact() {
+  return window.innerWidth < 760;
 }
 
 // ─── FETCH WITH ERROR HANDLING & RETRY ─────────────────────
@@ -33,6 +86,108 @@ async function apiFetch(endpoint, retries = 2) {
   return null;
 }
 
+// Period windows mirror backend/routes/stats.js getPeriodDates.
+// The overview API returns dollar totals for these windows but not counts,
+// so counts are derived here from the same Completed transactions.
+function periodBounds(period, now, utc) {
+  const y = utc ? now.getUTCFullYear() : now.getFullYear();
+  const m = utc ? now.getUTCMonth() : now.getMonth();
+  const make = (year, month, day, h, min, s) => utc
+    ? new Date(Date.UTC(year, month, day, h, min, s))
+    : new Date(year, month, day, h, min, s);
+
+  switch (period) {
+    case 'thisMonth':
+      return { start: make(y, m, 1, 0, 0, 0), end: make(y, m + 1, 0, 23, 59, 59) };
+    case 'lastMonth':
+      return { start: make(y, m - 1, 1, 0, 0, 0), end: make(y, m, 0, 23, 59, 59) };
+    case 'thisQuarter': {
+      const q = Math.floor(m / 3);
+      return { start: make(y, q * 3, 1, 0, 0, 0), end: make(y, q * 3 + 3, 0, 23, 59, 59) };
+    }
+    case 'lastQuarter': {
+      const lq = Math.floor(m / 3) - 1;
+      const lqYear = lq < 0 ? y - 1 : y;
+      const lqAdj = lq < 0 ? 3 : lq;
+      return { start: make(lqYear, lqAdj * 3, 1, 0, 0, 0), end: make(lqYear, lqAdj * 3 + 3, 0, 23, 59, 59) };
+    }
+    case 'thisYear':
+      return { start: make(y, 0, 1, 0, 0, 0), end: make(y, 11, 31, 23, 59, 59) };
+    case 'lastYear':
+      return { start: make(y - 1, 0, 1, 0, 0, 0), end: make(y - 1, 11, 31, 23, 59, 59) };
+    default:
+      return { start: new Date(0), end: now };
+  }
+}
+
+function summarizePeriod(transactions, period, utc, now) {
+  const { start, end } = periodBounds(period, now, utc);
+  let count = 0;
+  let total = 0;
+  for (const tx of transactions) {
+    if (tx.status !== 'Completed') continue;
+    const when = new Date(tx.date);
+    if (Number.isNaN(when.getTime()) || when < start || when > end) continue;
+    count += 1;
+    total += Number(tx.amount) || 0;
+  }
+  return { count, total };
+}
+
+function countMatchingTotal(transactions, period, apiTotal) {
+  const now = new Date();
+  const local = summarizePeriod(transactions, period, false, now);
+  const utc = summarizePeriod(transactions, period, true, now);
+  const target = Number(apiTotal) || 0;
+  const localDiff = Math.abs(local.total - target);
+  const utcDiff = Math.abs(utc.total - target);
+  const localOk = localDiff <= 0.05;
+  const utcOk = utcDiff <= 0.05;
+
+  if (utcOk && !localOk) return { count: utc.count, matched: true };
+  if (localOk && !utcOk) return { count: local.count, matched: true };
+  if (localOk && utcOk) return { count: utc.count, matched: true };
+
+  const closer = localDiff <= utcDiff ? local : utc;
+  console.warn(`Period ${period} transaction sum does not match the API total`, {
+    apiTotal: target,
+    local,
+    utc
+  });
+  return { count: closer.count, matched: false };
+}
+
+async function fetchAllTransactions() {
+  const limit = 100;
+  const all = [];
+  for (let page = 1; page <= 20; page += 1) {
+    const result = await apiFetch(`/transactions?limit=${limit}&page=${page}`);
+    if (!result || !result.success || !Array.isArray(result.data)) return null;
+    all.push(...result.data);
+    const pages = result.pagination && result.pagination.pages ? result.pagination.pages : 1;
+    if (page >= pages) return all;
+  }
+  return all;
+}
+
+function setPeriodCount(period, text) {
+  const el = document.getElementById(period + 'Count');
+  if (el) el.textContent = text;
+}
+
+async function loadPeriodCounts(apiData) {
+  const transactions = await fetchAllTransactions();
+  if (!transactions) {
+    PERIODS.forEach(period => setPeriodCount(period, '—'));
+    return;
+  }
+
+  PERIODS.forEach(period => {
+    const { count, matched } = countMatchingTotal(transactions, period, apiData[period]);
+    setPeriodCount(period, matched ? transactionLabel(count) : '—');
+  });
+}
+
 // ─── LOAD DASHBOARD STATS ──────────────────────────────────
 async function loadStats(startDate = '', endDate = '') {
   let url = '/stats/overview';
@@ -44,7 +199,7 @@ async function loadStats(startDate = '', endDate = '') {
   const d = result.data;
 
   document.getElementById('overallRevenue').textContent = formatCurrency(d.overallRevenue);
-  document.getElementById('overallCount').textContent = `across ${d.totalTransactions} transactions`;
+  document.getElementById('overallCount').textContent = `across ${transactionLabel(d.totalTransactions)}`;
   document.getElementById('totalTransactions').textContent = d.totalTransactions;
   document.getElementById('avgPerTransaction').textContent = formatCurrency(d.avgPerTransaction);
   document.getElementById('lastMonth').textContent = formatCurrency(d.lastMonth);
@@ -57,33 +212,54 @@ async function loadStats(startDate = '', endDate = '') {
   if (d.lastTransactionDate) {
     document.getElementById('lastTransaction').textContent =
       `Last transaction ${formatDate(d.lastTransactionDate)}`;
+  } else {
+    document.getElementById('lastTransaction').textContent = 'No transactions yet';
   }
+
+  // Period dollars ignore the date picker (same as the API). Counts use that same window.
+  await loadPeriodCounts(d);
 }
 
-// ─── CHART COLORS (Blue theme matching LevelUp logo) ───────
-const CHART_COLORS = [
-  '#3B82F6',  // Primary blue
-  '#2EAC57',  // Logo green
-  '#F5922A',  // Logo orange
-  '#8B5CF6',  // Purple
-  '#06B6D4',  // Cyan
-  '#EC4899',  // Pink
-  '#F59E0B',  // Amber
-  '#10B981',  // Emerald
-  '#6366F1',  // Indigo
-  '#EF4444'   // Red
-];
+// ─── CHARTS ────────────────────────────────────────────────
+function wrapLabel(label, max) {
+  const text = String(label || 'Unknown');
+  if (text.length <= max) return text;
+  const words = text.split(' ');
+  const lines = [];
+  let line = '';
+  words.forEach(word => {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length > max && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  });
+  if (line) lines.push(line);
+  return lines.length > 1 ? lines : text;
+}
 
-// ─── LOAD CHARTS ───────────────────────────────────────────
-async function loadProductChart(startDate = '', endDate = '') {
-  let url = '/stats/by-product';
-  if (startDate && endDate) url += `?startDate=${startDate}&endDate=${endDate}`;
+function chartTooltip() {
+  return {
+    backgroundColor: '#0E182C',
+    titleFont: { family: "'DM Sans', sans-serif", size: 13 },
+    bodyFont: { family: "'DM Sans', sans-serif", size: 13 },
+    padding: 10,
+    cornerRadius: 8,
+    callbacks: {
+      label: ctx => ' $' + Number(ctx.raw || 0).toFixed(2)
+    }
+  };
+}
 
-  const result = await apiFetch(url);
-  if (!result || !result.success) return;
-
-  const labels = result.data.map(r => r._id || 'Unknown');
-  const amounts = result.data.map(r => r.totalAmount);
+function renderProductChart() {
+  if (!productChartData) return;
+  const labels = productChartData.labels;
+  const amounts = productChartData.amounts;
+  const compact = isCompact();
+  const wrap = document.getElementById('productChartWrap');
+  wrap.style.height = compact ? Math.max(280, labels.length * 52 + 36) + 'px' : '320px';
 
   if (productChart) productChart.destroy();
 
@@ -95,34 +271,120 @@ async function loadProductChart(startDate = '', endDate = '') {
       datasets: [{
         label: 'Revenue ($)',
         data: amounts,
-        backgroundColor: CHART_COLORS,
-        borderRadius: 2,
-        borderSkipped: false
+        backgroundColor: labels.map((_, i) => CHART_COLORS[i % CHART_COLORS.length]),
+        borderRadius: 6,
+        borderSkipped: false,
+        maxBarThickness: compact ? 22 : 48
+      }]
+    },
+    options: {
+      indexAxis: compact ? 'y' : 'x',
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 8, right: 8, bottom: compact ? 4 : 8, left: 0 } },
+      plugins: {
+        legend: { display: false },
+        tooltip: chartTooltip()
+      },
+      scales: compact ? {
+        x: {
+          ticks: { color: TICK_COLOR, font: CHART_FONT, callback: v => '$' + v },
+          grid: { color: GRID_COLOR },
+          border: { color: GRID_COLOR }
+        },
+        y: {
+          ticks: {
+            color: TICK_COLOR,
+            font: CHART_FONT,
+            autoSkip: false,
+            callback(value) { return wrapLabel(this.getLabelForValue(value), 22); }
+          },
+          grid: { display: false },
+          border: { display: false }
+        }
+      } : {
+        x: {
+          ticks: {
+            color: TICK_COLOR,
+            font: CHART_FONT,
+            maxRotation: 0,
+            autoSkip: false,
+            callback(value) { return wrapLabel(this.getLabelForValue(value), 14); }
+          },
+          grid: { display: false },
+          border: { color: GRID_COLOR }
+        },
+        y: {
+          ticks: { color: TICK_COLOR, font: CHART_FONT, callback: v => '$' + v },
+          grid: { color: GRID_COLOR },
+          border: { display: false }
+        }
+      }
+    }
+  });
+}
+
+function renderTypeChart() {
+  if (!typeChartData) return;
+  const compact = isCompact();
+  const wrap = document.getElementById('typeChartWrap');
+  wrap.style.height = compact ? '340px' : '320px';
+
+  if (typeChart) typeChart.destroy();
+
+  const ctx = document.getElementById('typeChart').getContext('2d');
+  typeChart = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: typeChartData.labels,
+      datasets: [{
+        data: typeChartData.amounts,
+        backgroundColor: typeChartData.labels.map((_, i) => CHART_COLORS[i % CHART_COLORS.length]),
+        borderColor: '#ffffff',
+        borderWidth: 2,
+        hoverOffset: 6
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      layout: { padding: { top: 8, bottom: 8 } },
       plugins: {
-        legend: { display: false },
-        tooltip: {
-          callbacks: {
-            label: ctx => ' $' + ctx.raw.toFixed(2)
+        legend: {
+          position: compact ? 'bottom' : 'right',
+          labels: {
+            color: TICK_COLOR,
+            font: CHART_FONT,
+            padding: 14,
+            boxWidth: 12,
+            boxHeight: 12,
+            usePointStyle: true
           }
-        }
-      },
-      scales: {
-        x: {
-          ticks: { color: '#888', font: { size: 11 } },
-          grid: { color: '#1a1a1a' }
         },
-        y: {
-          ticks: { color: '#888', font: { size: 11 }, callback: v => '$' + v },
-          grid: { color: '#1a1a1a' }
-        }
+        tooltip: chartTooltip()
       }
     }
   });
+}
+
+function renderCharts() {
+  chartMode = isCompact() ? 'compact' : 'wide';
+  renderProductChart();
+  renderTypeChart();
+}
+
+async function loadProductChart(startDate = '', endDate = '') {
+  let url = '/stats/by-product';
+  if (startDate && endDate) url += `?startDate=${startDate}&endDate=${endDate}`;
+
+  const result = await apiFetch(url);
+  if (!result || !result.success) return;
+
+  productChartData = {
+    labels: result.data.map(r => r._id || 'Unknown'),
+    amounts: result.data.map(r => r.totalAmount)
+  };
+  renderProductChart();
 }
 
 async function loadTypeChart(startDate = '', endDate = '') {
@@ -132,71 +394,65 @@ async function loadTypeChart(startDate = '', endDate = '') {
   const result = await apiFetch(url);
   if (!result || !result.success) return;
 
-  const labels = result.data.map(r => r._id || 'Unknown');
-  const amounts = result.data.map(r => r.totalAmount);
-
-  if (typeChart) typeChart.destroy();
-
-  const ctx = document.getElementById('typeChart').getContext('2d');
-  typeChart = new Chart(ctx, {
-    type: 'doughnut',
-    data: {
-      labels,
-      datasets: [{
-        data: amounts,
-        backgroundColor: CHART_COLORS,
-        borderWidth: 0,
-        hoverOffset: 8
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        legend: {
-          position: 'right',
-          labels: {
-            color: '#888',
-            font: { size: 11 },
-            padding: 16
-          }
-        },
-        tooltip: {
-          callbacks: {
-            label: ctx => ` $${ctx.raw.toFixed(2)}`
-          }
-        }
-      }
-    }
-  });
+  typeChartData = {
+    labels: result.data.map(r => r._id || 'Unknown'),
+    amounts: result.data.map(r => r.totalAmount)
+  };
+  renderTypeChart();
 }
 
 // ─── LOAD TRANSACTIONS TABLE ───────────────────────────────
+function renderTransactions(rows) {
+  const tbody = document.getElementById('txTableBody');
+  const cards = document.getElementById('txCards');
+
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-row">No transactions found</td></tr>';
+    cards.innerHTML = '<p class="empty-row">No transactions found</p>';
+    return;
+  }
+
+  tbody.innerHTML = rows.map(tx => {
+    const status = statusKey(tx.status);
+    return `
+      <tr>
+        <td>${escapeHtml(formatDate(tx.date))}</td>
+        <td>${escapeHtml(tx.customer || '—')}</td>
+        <td>${escapeHtml(tx.product || '—')}</td>
+        <td>${escapeHtml(tx.type || '—')}</td>
+        <td class="tx-amount">${escapeHtml(formatCurrency(tx.amount))}</td>
+        <td><span class="badge badge-${status}">${escapeHtml(tx.status || '—')}</span></td>
+      </tr>
+    `;
+  }).join('');
+
+  cards.innerHTML = rows.map(tx => {
+    const status = statusKey(tx.status);
+    return `
+      <article class="tx-card">
+        <div class="tx-card-top">
+          <span class="tx-card-date">${escapeHtml(formatDate(tx.date))}</span>
+          <span class="badge badge-${status}">${escapeHtml(tx.status || '—')}</span>
+        </div>
+        <div class="tx-card-customer">${escapeHtml(tx.customer || '—')}</div>
+        <div class="tx-card-product">${escapeHtml(tx.product || '—')}</div>
+        <div class="tx-card-meta">${escapeHtml(tx.type || '—')}</div>
+        <div class="tx-card-amount">${escapeHtml(formatCurrency(tx.amount))}</div>
+      </article>
+    `;
+  }).join('');
+}
+
 async function loadTransactions(startDate = '', endDate = '') {
   let url = '/transactions?limit=20';
   if (startDate && endDate) url += `&startDate=${startDate}&endDate=${endDate}`;
 
   const result = await apiFetch(url);
-  const tbody = document.getElementById('txTableBody');
-
   if (!result || !result.success || result.data.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" class="empty-row">No transactions found</td></tr>';
+    renderTransactions([]);
     return;
   }
-
-  tbody.innerHTML = result.data.map(tx => `
-    <tr>
-      <td>${formatDate(tx.date)}</td>
-      <td>${tx.customer || '—'}</td>
-      <td>${tx.product || '—'}</td>
-      <td>${tx.type || '—'}</td>
-      <td style="color: #3B82F6; font-weight: 600;">${formatCurrency(tx.amount)}</td>
-      <td><span class="badge badge-${(tx.status || 'pending').toLowerCase()}">${tx.status || '—'}</span></td>
-      <td>
-        <button class="btn-delete" onclick="deleteTransaction('${tx._id}')">Delete</button>
-      </td>
-    </tr>
-  `).join('');
+  renderTransactions(result.data);
 }
 
 // ─── APPLY / CLEAR FILTER ──────────────────────────────────
@@ -214,10 +470,15 @@ function clearFilter() {
 }
 
 async function loadAll(start = '', end = '') {
-  await loadStats(start, end);
-  await loadProductChart(start, end);
-  await loadTypeChart(start, end);
-  await loadTransactions(start, end);
+  const token = ++loadToken;
+  await Promise.all([
+    loadStats(start, end),
+    loadProductChart(start, end),
+    loadTypeChart(start, end),
+    loadTransactions(start, end)
+  ]);
+  if (token !== loadToken) return;
+  chartMode = isCompact() ? 'compact' : 'wide';
 }
 
 // ─── ADD TRANSACTION MODAL ─────────────────────────────────
@@ -227,7 +488,7 @@ function openModal() {
 }
 
 function closeModal(e) {
-  if (!e || e.target === document.getElementById('modalOverlay')) {
+  if (!e || e.target === document.getElementById('modalOverlay') || e.type === 'keydown') {
     document.getElementById('modalOverlay').classList.remove('active');
   }
 }
@@ -275,24 +536,18 @@ async function submitTransaction() {
   }
 }
 
-// ─── DELETE TRANSACTION ────────────────────────────────────
-async function deleteTransaction(id) {
-  if (!confirm('Are you sure you want to delete this transaction?')) return;
-
-  try {
-    const res = await fetch(API_BASE + '/transactions/' + id, { method: 'DELETE' });
-    const data = await res.json();
-    if (data.success) {
-      loadAll();
-    } else {
-      alert('Could not delete transaction');
-    }
-  } catch (err) {
-    alert('Network error');
-  }
-}
-
 // ─── INITIALIZE ────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   loadAll();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeModal(e);
+});
+
+window.addEventListener('resize', () => {
+  const next = isCompact() ? 'compact' : 'wide';
+  if (next !== chartMode && (productChartData || typeChartData)) {
+    renderCharts();
+  }
 });

@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230E182C'/%3E%3Ccircle cx='23' cy='9' r='4' fill='%2322C55E'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="style.css?v=20261211" />
+  <link rel="stylesheet" href="style.css?v=20261211c" />
 </head>
 <body>
 
@@ -20,7 +20,7 @@
         <p class="eyebrow">LevelUp Automations</p>
         <div class="hero-title-row">
           <h1 class="brand-title">Revenue Dashboard</h1>
-          <span class="pill">Live</span>
+          <span class="pill"><span class="live-dot" aria-hidden="true"></span>Live</span>
         </div>
         <p class="brand-sub" id="lastTransaction">Loading transactions…</p>
       </div>
@@ -96,7 +96,20 @@
       </article>
     </section>
 
-    <section class="charts-grid">
+    <section class="stats-grid balance-grid" aria-label="Upcoming revenue and open balances">
+      <article class="stat-card">
+        <span class="stat-label">Upcoming / Booked</span>
+        <div class="stat-value" id="upcomingBooked">$0.00</div>
+        <div class="stat-sub" id="upcomingBookedSub">—</div>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Pending / Balance Due</span>
+        <div class="stat-value" id="pendingBalance">$0.00</div>
+        <div class="stat-sub" id="pendingBalanceSub">—</div>
+      </article>
+    </section>
+
+    <section class="charts-grid" id="chartsSection">
       <article class="chart-card">
         <h2 class="chart-title">Revenue by product</h2>
         <div class="chart-wrap" id="productChartWrap"><canvas id="productChart"></canvas></div>
@@ -107,8 +120,30 @@
       </article>
     </section>
 
-    <section class="table-section" aria-label="Recent transactions">
-      <h2 class="chart-title">Recent transactions</h2>
+    <section class="table-section" id="transactionsSection" aria-label="Recent transactions">
+      <div class="tx-head">
+        <h2 class="chart-title">Recent transactions</h2>
+        <button class="btn-export" type="button" id="exportCsv">Export CSV</button>
+      </div>
+      <div class="tx-filters">
+        <div class="tx-filter">
+          <label for="txPeriod">Period</label>
+          <select id="txPeriod">
+            <option value="all">All Time</option>
+            <option value="thisMonth">This Month</option>
+            <option value="lastMonth">Last Month</option>
+            <option value="thisQuarter">This Quarter</option>
+            <option value="thisYear">This Year</option>
+          </select>
+        </div>
+        <div class="tx-filter">
+          <label for="txProductFilter">Product</label>
+          <select id="txProductFilter">
+            <option value="">All products</option>
+          </select>
+        </div>
+      </div>
+      <p class="tx-filter-meta" id="txFilterMeta" aria-live="polite"></p>
       <div class="table-wrap">
         <table class="tx-table">
           <thead>
@@ -127,6 +162,12 @@
         </table>
       </div>
       <div class="tx-cards" id="txCards"></div>
+    </section>
+
+    <section class="empty-panel is-hidden" id="emptyState" aria-label="No rentals yet">
+      <div class="empty-mark" aria-hidden="true"></div>
+      <h2>No rentals recorded yet</h2>
+      <p>Bookings, invoices, and payments will appear here automatically once their first rental comes in.</p>
     </section>
   </main>
 
@@ -182,6 +223,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261211"></script>
+  <script src="app.js?v=20261211c"></script>
 </body>
 </html>

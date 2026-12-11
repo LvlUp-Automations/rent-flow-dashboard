@@ -3,147 +3,154 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="theme-color" content="#0E182C"/>
   <title>LevelUp Automations — Revenue Dashboard</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700;800&family=Barlow:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230E182C'/%3E%3Ccircle cx='23' cy='9' r='4' fill='%2322C55E'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css?v=20261211" />
 </head>
 <body>
 
-  <!-- HEADER -->
-  <header class="header">
-    <div class="header-brand">
-      <span class="brand-label">LEVELUP AUTOMATIONS</span>
-      <h1 class="brand-title">REVENUE <span class="accent">DASHBOARD</span></h1>
-      <p class="brand-sub" id="lastTransaction">Loading...</p>
+  <header class="hero">
+    <div class="shell hero-inner">
+      <div class="hero-copy">
+        <p class="eyebrow">LevelUp Automations</p>
+        <div class="hero-title-row">
+          <h1 class="brand-title">Revenue Dashboard</h1>
+          <span class="pill">Live</span>
+        </div>
+        <p class="brand-sub" id="lastTransaction">Loading transactions…</p>
+      </div>
+      <button class="btn-add" type="button" onclick="openModal()">+ Add Transaction</button>
     </div>
-    <button class="btn-add" onclick="openModal()">+ Add Transaction</button>
   </header>
 
-  <!-- DATE FILTER -->
-  <section class="filter-bar">
-    <label>DATE:</label>
-    <input type="date" id="startDate" />
-    <input type="date" id="endDate" />
-    <button class="btn-apply" onclick="applyFilter()">Apply</button>
-    <button class="btn-clear" onclick="clearFilter()">Clear</button>
-  </section>
+  <main class="shell main">
+    <section class="filter-bar" aria-label="Date filter">
+      <label for="startDate">Date range</label>
+      <div class="filter-inputs">
+        <input type="date" id="startDate" aria-label="Start date" />
+        <span class="filter-to">to</span>
+        <input type="date" id="endDate" aria-label="End date" />
+      </div>
+      <div class="filter-actions">
+        <button class="btn-apply" type="button" onclick="applyFilter()">Apply</button>
+        <button class="btn-clear" type="button" onclick="clearFilter()">Clear</button>
+      </div>
+    </section>
 
-  <!-- STAT CARDS ROW 1 -->
-  <section class="stats-grid">
-    <div class="stat-card">
-      <span class="stat-label">OVERALL REVENUE</span>
-      <div class="stat-value" id="overallRevenue">$0.00</div>
-      <div class="stat-sub" id="overallCount">across 0 transactions</div>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">TOTAL TRANSACTIONS</span>
-      <div class="stat-value plain" id="totalTransactions">0</div>
-      <div class="stat-sub">total bookings</div>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">AVG REVENUE PER TRANSACTION</span>
-      <div class="stat-value" id="avgPerTransaction">$0.00</div>
-      <div class="stat-sub">per rental</div>
-    </div>
-  </section>
+    <section class="stats-grid" aria-label="Overall metrics">
+      <article class="stat-card">
+        <span class="stat-label">Overall revenue</span>
+        <div class="stat-value" id="overallRevenue">$0.00</div>
+        <div class="stat-sub" id="overallCount">Loading transactions…</div>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Total transactions</span>
+        <div class="stat-value" id="totalTransactions">0</div>
+        <div class="stat-sub">Total bookings</div>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Avg revenue per transaction</span>
+        <div class="stat-value" id="avgPerTransaction">$0.00</div>
+        <div class="stat-sub">Per rental</div>
+      </article>
+    </section>
 
-  <!-- STAT CARDS ROW 2 -->
-  <section class="stats-grid">
-    <div class="stat-card">
-      <span class="stat-label">LAST MONTH</span>
-      <div class="stat-value" id="lastMonth">$0.00</div>
-      <div class="stat-sub" id="lastMonthCount">0 transactions</div>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">THIS MONTH</span>
-      <div class="stat-value" id="thisMonth">$0.00</div>
-      <div class="stat-sub" id="thisMonthCount">0 transactions</div>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">LAST QUARTER</span>
-      <div class="stat-value" id="lastQuarter">$0.00</div>
-      <div class="stat-sub" id="lastQuarterCount">0 transactions</div>
-    </div>
-  </section>
+    <section class="stats-grid" aria-label="Month and last quarter">
+      <article class="stat-card">
+        <span class="stat-label">Last month</span>
+        <div class="stat-value" id="lastMonth">$0.00</div>
+        <div class="stat-sub" id="lastMonthCount">—</div>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">This month</span>
+        <div class="stat-value" id="thisMonth">$0.00</div>
+        <div class="stat-sub" id="thisMonthCount">—</div>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Last quarter</span>
+        <div class="stat-value" id="lastQuarter">$0.00</div>
+        <div class="stat-sub" id="lastQuarterCount">—</div>
+      </article>
+    </section>
 
-  <!-- STAT CARDS ROW 3 -->
-  <section class="stats-grid">
-    <div class="stat-card">
-      <span class="stat-label">THIS QUARTER</span>
-      <div class="stat-value" id="thisQuarter">$0.00</div>
-      <div class="stat-sub" id="thisQuarterCount">0 transactions</div>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">LAST YEAR</span>
-      <div class="stat-value" id="lastYear">$0.00</div>
-      <div class="stat-sub" id="lastYearCount">0 transactions</div>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">THIS YEAR</span>
-      <div class="stat-value" id="thisYear">$0.00</div>
-      <div class="stat-sub" id="thisYearCount">0 transactions</div>
-    </div>
-  </section>
+    <section class="stats-grid" aria-label="Quarter and year">
+      <article class="stat-card">
+        <span class="stat-label">This quarter</span>
+        <div class="stat-value" id="thisQuarter">$0.00</div>
+        <div class="stat-sub" id="thisQuarterCount">—</div>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Last year</span>
+        <div class="stat-value" id="lastYear">$0.00</div>
+        <div class="stat-sub" id="lastYearCount">—</div>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">This year</span>
+        <div class="stat-value" id="thisYear">$0.00</div>
+        <div class="stat-sub" id="thisYearCount">—</div>
+      </article>
+    </section>
 
-  <!-- CHARTS -->
-  <section class="charts-grid">
-    <div class="chart-card">
-      <h3 class="chart-title">Revenue by Product</h3>
-      <div class="chart-wrap"><canvas id="productChart"></canvas></div>
-    </div>
-    <div class="chart-card">
-      <h3 class="chart-title">Revenue by Category</h3>
-      <div class="chart-wrap"><canvas id="typeChart"></canvas></div>
-    </div>
-  </section>
+    <section class="charts-grid">
+      <article class="chart-card">
+        <h2 class="chart-title">Revenue by product</h2>
+        <div class="chart-wrap" id="productChartWrap"><canvas id="productChart"></canvas></div>
+      </article>
+      <article class="chart-card">
+        <h2 class="chart-title">Revenue by category</h2>
+        <div class="chart-wrap" id="typeChartWrap"><canvas id="typeChart"></canvas></div>
+      </article>
+    </section>
 
-  <!-- TRANSACTIONS TABLE -->
-  <section class="table-section">
-    <h3 class="chart-title">Recent Transactions</h3>
-    <div class="table-wrap">
-      <table class="tx-table">
-        <thead>
-          <tr>
-            <th>Date</th>
-            <th>Customer</th>
-            <th>Product</th>
-            <th>Category</th>
-            <th>Amount</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody id="txTableBody">
-          <tr><td colspan="7" class="empty-row">Loading transactions...</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+    <section class="table-section" aria-label="Recent transactions">
+      <h2 class="chart-title">Recent transactions</h2>
+      <div class="table-wrap">
+        <table class="tx-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Customer</th>
+              <th>Product</th>
+              <th>Category</th>
+              <th>Amount</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="txTableBody">
+            <tr><td colspan="6" class="empty-row">Loading transactions…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tx-cards" id="txCards"></div>
+    </section>
+  </main>
 
-  <!-- ADD TRANSACTION MODAL -->
   <div class="modal-overlay" id="modalOverlay" onclick="closeModal(event)">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-header">
-        <h2>Add Transaction</h2>
-        <button class="modal-close" onclick="closeModal()">&#10005;</button>
+        <h2 id="modalTitle">Add Transaction</h2>
+        <button class="modal-close" type="button" onclick="closeModal()" aria-label="Close">&#10005;</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
-          <label>Date *</label>
+          <label for="txDate">Date *</label>
           <input type="date" id="txDate" required />
         </div>
         <div class="form-group">
-          <label>Customer Name *</label>
+          <label for="txCustomer">Customer name *</label>
           <input type="text" id="txCustomer" placeholder="Customer name" required />
         </div>
         <div class="form-group">
-          <label>Product *</label>
+          <label for="txProduct">Product *</label>
           <input type="text" id="txProduct" placeholder="e.g. 2 Stall Restroom Trailer" required />
         </div>
         <div class="form-group">
-          <label>Category *</label>
+          <label for="txType">Category *</label>
           <select id="txType">
             <option value="Restroom Trailer Rental">Restroom Trailer Rental</option>
             <option value="Porta Potty Rental">Porta Potty Rental</option>
@@ -153,11 +160,11 @@
           </select>
         </div>
         <div class="form-group">
-          <label>Amount ($) *</label>
+          <label for="txAmount">Amount ($) *</label>
           <input type="number" id="txAmount" placeholder="0.00" step="0.01" min="0" required />
         </div>
         <div class="form-group">
-          <label>Status</label>
+          <label for="txStatus">Status</label>
           <select id="txStatus">
             <option value="Completed">Completed</option>
             <option value="Pending">Pending</option>
@@ -165,14 +172,16 @@
           </select>
         </div>
         <div class="form-group">
-          <label>Notes</label>
+          <label for="txNotes">Notes</label>
           <textarea id="txNotes" placeholder="Optional notes..."></textarea>
         </div>
-        <button class="btn-submit" onclick="submitTransaction()">Save Transaction</button>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-submit" type="button" onclick="submitTransaction()">Save Transaction</button>
       </div>
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=20261211"></script>
 </body>
 </html>

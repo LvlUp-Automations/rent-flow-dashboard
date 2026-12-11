@@ -69,6 +69,79 @@ function isCompact() {
   return window.innerWidth < 760;
 }
 
+// Status words the API actually stores. Completed/paid are settled.
+// Pending, unpaid, and deposit (plus the other open-balance words below)
+// are money still owed. Anything else, including a blank status, is left out.
+const BALANCE_DUE_STATUSES = new Set([
+  'pending',
+  'unpaid',
+  'deposit',
+  'partial',
+  'partially paid',
+  'partial payment',
+  'open',
+  'due',
+  'balance due',
+  'invoiced',
+  'outstanding',
+  'owed'
+]);
+
+const CLOSED_STATUSES = new Set(['refunded', 'void', 'voided', 'cancelled', 'canceled']);
+
+let tableTransactions = [];
+
+function normalizedStatus(status) {
+  return String(status || '').trim().toLowerCase();
+}
+
+function isBalanceDue(tx) {
+  return BALANCE_DUE_STATUSES.has(normalizedStatus(tx.status));
+}
+
+function isClosedOut(tx) {
+  return CLOSED_STATUSES.has(normalizedStatus(tx.status));
+}
+
+function isUpcoming(tx, now) {
+  if (isClosedOut(tx)) return false;
+  const when = new Date(tx.date);
+  if (Number.isNaN(when.getTime())) return false;
+  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  return when > endOfToday;
+}
+
+function sumAmounts(rows) {
+  return rows.reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+}
+
+// Mirrors the transactions API: date inputs are parsed as UTC midnights.
+function inDateQueryRange(tx, startDate, endDate) {
+  if (!startDate || !endDate) return true;
+  const when = new Date(tx.date);
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+  if (Number.isNaN(when.getTime()) || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return false;
+  }
+  return when >= start && when <= end;
+}
+
+function uniqueProducts(rows) {
+  const names = new Set();
+  rows.forEach(tx => {
+    const name = String(tx.product || '').trim();
+    if (name) names.add(name);
+  });
+  return Array.from(names).sort((a, b) => a.localeCompare(b));
+}
+
+function csvCell(value) {
+  let text = value == null ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
 // ─── FETCH WITH ERROR HANDLING & RETRY ─────────────────────
 async function apiFetch(endpoint, retries = 2) {
   for (let i = 0; i <= retries; i++) {
@@ -175,9 +248,8 @@ function setPeriodCount(period, text) {
   if (el) el.textContent = text;
 }
 
-async function loadPeriodCounts(apiData) {
-  const transactions = await fetchAllTransactions();
-  if (!transactions) {
+function loadPeriodCounts(apiData, transactions) {
+  if (!Array.isArray(transactions)) {
     PERIODS.forEach(period => setPeriodCount(period, '—'));
     return;
   }
@@ -188,13 +260,45 @@ async function loadPeriodCounts(apiData) {
   });
 }
 
+function renderLedgerInsights(transactions) {
+  const upcomingEl = document.getElementById('upcomingBooked');
+  const pendingEl = document.getElementById('pendingBalance');
+  const upcomingSub = document.getElementById('upcomingBookedSub');
+  const pendingSub = document.getElementById('pendingBalanceSub');
+  if (!upcomingEl || !pendingEl || !upcomingSub || !pendingSub) return;
+
+  if (!Array.isArray(transactions)) {
+    upcomingEl.textContent = '—';
+    pendingEl.textContent = '—';
+    upcomingSub.textContent = 'Could not load bookings';
+    pendingSub.textContent = 'Could not load balances';
+    return;
+  }
+
+  const now = new Date();
+  const upcoming = transactions.filter(tx => isUpcoming(tx, now));
+  const pending = transactions.filter(tx => isBalanceDue(tx));
+  upcomingEl.textContent = formatCurrency(sumAmounts(upcoming));
+  pendingEl.textContent = formatCurrency(sumAmounts(pending));
+  upcomingSub.textContent = upcoming.length
+    ? `${transactionLabel(upcoming.length)} dated after today`
+    : 'No bookings dated after today';
+  pendingSub.textContent = pending.length
+    ? `${transactionLabel(pending.length)} marked pending, unpaid, or deposit`
+    : 'No pending or unpaid balances';
+}
+
 // ─── LOAD DASHBOARD STATS ──────────────────────────────────
-async function loadStats(startDate = '', endDate = '') {
+async function loadStats(startDate = '', endDate = '', transactions = null) {
   let url = '/stats/overview';
-  if (startDate && endDate) url += `?startDate=${startDate}&endDate=${endDate}`;
+  if (startDate && endDate) url += `?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
 
   const result = await apiFetch(url);
-  if (!result || !result.success) return;
+  renderLedgerInsights(transactions);
+  if (!result || !result.success) {
+    PERIODS.forEach(period => setPeriodCount(period, '—'));
+    return;
+  }
 
   const d = result.data;
 
@@ -217,7 +321,7 @@ async function loadStats(startDate = '', endDate = '') {
   }
 
   // Period dollars ignore the date picker (same as the API). Counts use that same window.
-  await loadPeriodCounts(d);
+  loadPeriodCounts(d, transactions);
 }
 
 // ─── CHARTS ────────────────────────────────────────────────
@@ -402,13 +506,14 @@ async function loadTypeChart(startDate = '', endDate = '') {
 }
 
 // ─── LOAD TRANSACTIONS TABLE ───────────────────────────────
-function renderTransactions(rows) {
+function renderTransactions(rows, emptyMessage) {
   const tbody = document.getElementById('txTableBody');
   const cards = document.getElementById('txCards');
+  const message = emptyMessage || 'No transactions found';
 
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="empty-row">No transactions found</td></tr>';
-    cards.innerHTML = '<p class="empty-row">No transactions found</p>';
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-row">${escapeHtml(message)}</td></tr>`;
+    cards.innerHTML = `<p class="empty-row">${escapeHtml(message)}</p>`;
     return;
   }
 
@@ -443,16 +548,104 @@ function renderTransactions(rows) {
   }).join('');
 }
 
-async function loadTransactions(startDate = '', endDate = '') {
-  let url = '/transactions?limit=20';
-  if (startDate && endDate) url += `&startDate=${startDate}&endDate=${endDate}`;
-
-  const result = await apiFetch(url);
-  if (!result || !result.success || result.data.length === 0) {
-    renderTransactions([]);
-    return;
+function setEmptyState(isEmpty) {
+  const charts = document.getElementById('chartsSection');
+  const table = document.getElementById('transactionsSection');
+  const empty = document.getElementById('emptyState');
+  if (charts) charts.classList.toggle('is-hidden', isEmpty);
+  if (table) table.classList.toggle('is-hidden', isEmpty);
+  if (empty) empty.classList.toggle('is-hidden', !isEmpty);
+  if (isEmpty) {
+    if (productChart) {
+      productChart.destroy();
+      productChart = null;
+    }
+    if (typeChart) {
+      typeChart.destroy();
+      typeChart = null;
+    }
+    productChartData = null;
+    typeChartData = null;
   }
-  renderTransactions(result.data);
+}
+
+function populateProductFilter(rows) {
+  const select = document.getElementById('txProductFilter');
+  if (!select) return;
+  const current = select.value;
+  const products = uniqueProducts(rows);
+  const all = document.createElement('option');
+  all.value = '';
+  all.textContent = 'All products';
+  select.replaceChildren(all);
+  products.forEach(name => {
+    const option = document.createElement('option');
+    option.value = name;
+    option.textContent = name;
+    select.appendChild(option);
+  });
+  select.value = products.includes(current) ? current : '';
+}
+
+function isTableFilterActive() {
+  const period = document.getElementById('txPeriod');
+  const product = document.getElementById('txProductFilter');
+  return Boolean(period && period.value && period.value !== 'all') || Boolean(product && product.value);
+}
+
+function filteredTransactions() {
+  const periodEl = document.getElementById('txPeriod');
+  const productEl = document.getElementById('txProductFilter');
+  const period = periodEl ? periodEl.value : 'all';
+  const product = productEl ? productEl.value : '';
+  const now = new Date();
+  return tableTransactions.filter(tx => {
+    if (product && String(tx.product || '') !== product) return false;
+    if (period && period !== 'all') {
+      const { start, end } = periodBounds(period, now, false);
+      const when = new Date(tx.date);
+      if (Number.isNaN(when.getTime()) || when < start || when > end) return false;
+    }
+    return true;
+  });
+}
+
+function renderFilteredTransactions() {
+  const rows = filteredTransactions();
+  const filtering = isTableFilterActive();
+  renderTransactions(rows, filtering ? 'No transactions match this filter' : 'No transactions found');
+  const meta = document.getElementById('txFilterMeta');
+  const exportBtn = document.getElementById('exportCsv');
+  const total = tableTransactions.length;
+  if (meta) {
+    const noun = total === 1 ? 'transaction' : 'transactions';
+    meta.textContent = total ? `Showing ${rows.length} of ${total} ${noun}` : '';
+  }
+  if (exportBtn) exportBtn.disabled = rows.length === 0;
+}
+
+function exportFilteredCsv() {
+  const rows = filteredTransactions();
+  if (!rows.length) return;
+  const header = ['Date', 'Customer', 'Product', 'Category', 'Amount', 'Status'];
+  const body = rows.map(tx => [
+    formatDate(tx.date),
+    tx.customer || '',
+    tx.product || '',
+    tx.type || '',
+    (Number(tx.amount) || 0).toFixed(2),
+    tx.status || ''
+  ]);
+  const csv = [header, ...body].map(cols => cols.map(csvCell).join(',')).join('\r\n');
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `rent-flow-transactions-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 // ─── APPLY / CLEAR FILTER ──────────────────────────────────
@@ -471,13 +664,33 @@ function clearFilter() {
 
 async function loadAll(start = '', end = '') {
   const token = ++loadToken;
-  await Promise.all([
-    loadStats(start, end),
-    loadProductChart(start, end),
-    loadTypeChart(start, end),
-    loadTransactions(start, end)
-  ]);
+  const transactions = await fetchAllTransactions();
   if (token !== loadToken) return;
+
+  const accountEmpty = Array.isArray(transactions) && transactions.length === 0;
+  setEmptyState(accountEmpty);
+
+  const tasks = [loadStats(start, end, transactions)];
+  if (!accountEmpty) {
+    tasks.push(loadProductChart(start, end), loadTypeChart(start, end));
+  }
+  await Promise.all(tasks);
+  if (token !== loadToken) return;
+
+  if (!Array.isArray(transactions) || accountEmpty) {
+    tableTransactions = [];
+    const meta = document.getElementById('txFilterMeta');
+    const exportBtn = document.getElementById('exportCsv');
+    if (meta) meta.textContent = '';
+    if (exportBtn) exportBtn.disabled = true;
+    if (!accountEmpty) renderTransactions([]);
+    chartMode = isCompact() ? 'compact' : 'wide';
+    return;
+  }
+
+  tableTransactions = transactions.filter(tx => inDateQueryRange(tx, start, end));
+  populateProductFilter(tableTransactions);
+  renderFilteredTransactions();
   chartMode = isCompact() ? 'compact' : 'wide';
 }
 
@@ -538,6 +751,12 @@ async function submitTransaction() {
 
 // ─── INITIALIZE ────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
+  const period = document.getElementById('txPeriod');
+  const product = document.getElementById('txProductFilter');
+  const exportBtn = document.getElementById('exportCsv');
+  if (period) period.addEventListener('change', renderFilteredTransactions);
+  if (product) product.addEventListener('change', renderFilteredTransactions);
+  if (exportBtn) exportBtn.addEventListener('click', exportFilteredCsv);
   loadAll();
 });
 

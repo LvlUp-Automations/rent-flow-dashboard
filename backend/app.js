@@ -39,6 +39,7 @@ function createApp() {
 
   app.use('/api/transactions', require('./routes/transactions'));
   app.use('/api/stats', require('./routes/stats'));
+  app.use('/api/dashboard-token', require('./routes/dashboardToken'));
   app.use('/dashboard', require('./routes/dashboard'));
 
   app.get('/', (req, res) => {

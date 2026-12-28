@@ -1,32 +1,31 @@
 #!/usr/bin/env node
 /**
- * Print the dashboard HMAC for one or more GHL location IDs.
+ * Print the dashboard token for one GHL locationId.
  *
  * Usage:
  *   DASHBOARD_TOKEN_SECRET=... node scripts/sign-location-token.js nmnVdM6ftybsBH4LqJKU
  *
- * Store the printed token in that sub-account's GHL custom value `dashboard_token`.
+ * Prints only the token, so it can be copied into custom value dashboard_token.
  */
 require('dotenv').config();
 const { signLocationId, isUsableLocationId } = require('../lib/locationToken');
 
 const secret = process.env.DASHBOARD_TOKEN_SECRET;
-const locationIds = process.argv.slice(2);
+const locationId = process.argv[2];
 
 if (!secret) {
   console.error('Set DASHBOARD_TOKEN_SECRET before signing tokens.');
   process.exit(1);
 }
 
-if (!locationIds.length) {
-  console.error('Usage: node scripts/sign-location-token.js <locationId> [locationId...]');
+if (!locationId) {
+  console.error('Usage: node scripts/sign-location-token.js <locationId>');
   process.exit(1);
 }
 
-for (const locationId of locationIds) {
-  if (!isUsableLocationId(locationId)) {
-    console.error(`Skipping invalid locationId: ${locationId}`);
-    continue;
-  }
-  console.log(`${locationId} ${signLocationId(locationId, secret)}`);
+if (!isUsableLocationId(locationId)) {
+  console.error(`Invalid locationId: ${locationId}`);
+  process.exit(1);
 }
+
+console.log(signLocationId(locationId, secret));

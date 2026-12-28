@@ -28,23 +28,56 @@ Open the Location A or Location B URL printed by `dev-local.js`.
 https://rent-flow-frontend.onrender.com/?locationId={{location.id}}&token={{custom_values.dashboard_token}}
 ```
 
-`dashboard_token` is the HMAC-SHA256 hex digest of the location id, keyed with `DASHBOARD_TOKEN_SECRET`:
+`dashboard_token` is the HMAC-SHA256 hex digest of the location id, keyed with `DASHBOARD_TOKEN_SECRET`.
+
+Print the snapshot token during cutover:
 
 ```bash
 cd backend
-DASHBOARD_TOKEN_SECRET=... node scripts/sign-location-token.js <locationId>
+DASHBOARD_TOKEN_SECRET=... node scripts/sign-location-token.js nmnVdM6ftybsBH4LqJKU
 ```
 
-Set that value as a custom value named `dashboard_token` on each sub-account. Changing `locationId` in the URL without the matching token is rejected.
+The script prints only the token.
 
-## GHL Custom Webhook
+## Mint token endpoint (onboarding)
+
+GHL Custom Webhook can save the HTTP response, and the **Update Custom Value** action can write that saved value into `dashboard_token` in the same sub-account. That is the onboarding path. The mint endpoint does not call the HighLevel API, because the current `GHL_API_KEY` is a location key and cannot write custom values in other sub-accounts.
+
+- URL: `https://rent-flow-backend.onrender.com/api/dashboard-token`
+- Method: `POST`
+- Header: `X-Webhook-Secret: <WEBHOOK_SECRET>`
+- Body:
+
+```json
+{
+  "locationId": "{{location.id}}"
+}
+```
+
+Response:
+
+```json
+{
+  "success": true,
+  "locationId": "nmnVdM6ftybsBH4LqJKU",
+  "token": "<hmac hex>",
+  "customValueName": "dashboard_token",
+  "customValueKey": "{{custom_values.dashboard_token}}"
+}
+```
+
+Onboarding workflow:
+
+1. Custom Webhook → POST `/api/dashboard-token` with the header and body above.
+2. Enable **Save response from this Webhook** and send a test request so GHL learns the `token` field.
+3. Add **Update Custom Value**. Choose `dashboard_token`. Set New Value to the saved webhook response field `token`.
+
+## Rent Dashboard webhook
 
 - URL: `https://rent-flow-backend.onrender.com/api/transactions/from-invoice`
 - Method: `POST`
 - Header: `X-Webhook-Secret: <WEBHOOK_SECRET>`
-- Body field for the tenant: `locationId` = `{{location.id}}`
-
-Example body:
+- Required body field: `locationId` = `{{location.id}}`
 
 ```json
 {
@@ -60,7 +93,7 @@ Example body:
 }
 ```
 
-Keep the invoice merge fields the workflow already uses. The required new field is `locationId`.
+Keep the invoice merge fields the live workflow already uses. The new required field is `locationId`. The backend also accepts `location_id`.
 
 ## Migration
 
@@ -71,10 +104,10 @@ cd backend
 MONGODB_URI=... node scripts/migrate-location-isolation.js
 ```
 
-Apply:
+Apply only during the approved cutover:
 
 ```bash
-MONGODB_URI=... node scripts/migrate-location-isolation.js --apply
+MONGODB_URI=... node scripts/migrate-location-isolation.js --apply --i-know-this-is-production
 ```
 
 The script assigns snapshot invoices to `nmnVdM6ftybsBH4LqJKU` and quarantines the April Hayat rows. It never deletes documents.

@@ -1,5 +1,23 @@
 // ─── CONFIG ────────────────────────────────────────────────
-const API_BASE = 'https://rent-flow-backend.onrender.com/api';
+const API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  ? `${window.location.protocol}//${window.location.hostname}:5000/api`
+  : 'https://rent-flow-backend.onrender.com/api';
+
+const PAGE_PARAMS = new URLSearchParams(window.location.search);
+const LOCATION_ID = (PAGE_PARAMS.get('locationId') || PAGE_PARAMS.get('location_id') || '').trim();
+const LOCATION_TOKEN = (PAGE_PARAMS.get('token') || '').trim();
+
+function locationHeaders(extra = {}) {
+  return {
+    ...extra,
+    'X-Location-Id': LOCATION_ID,
+    'X-Location-Token': LOCATION_TOKEN
+  };
+}
+
+function hasLocationAuth() {
+  return Boolean(LOCATION_ID && LOCATION_TOKEN);
+}
 
 const PERIODS = ['lastMonth', 'thisMonth', 'lastQuarter', 'thisQuarter', 'lastYear', 'thisYear'];
 
@@ -146,11 +164,17 @@ function csvCell(value) {
 async function apiFetch(endpoint, retries = 2) {
   for (let i = 0; i <= retries; i++) {
     try {
-      const res = await fetch(API_BASE + endpoint);
+      const res = await fetch(API_BASE + endpoint, { headers: locationHeaders() });
+      if (res.status === 401 || res.status === 403) {
+        const err = new Error(`HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (err) {
       console.error(`API Error [${endpoint}] attempt ${i + 1}:`, err.message);
+      if (err.status === 401 || err.status === 403) return null;
       if (i < retries) {
         await new Promise(r => setTimeout(r, 2000));
       }
@@ -664,10 +688,33 @@ function clearFilter() {
 
 async function loadAll(start = '', end = '') {
   const token = ++loadToken;
+  if (!hasLocationAuth()) {
+    setEmptyState(true);
+    tableTransactions = [];
+    const meta = document.getElementById('txFilterMeta');
+    const exportBtn = document.getElementById('exportCsv');
+    if (meta) meta.textContent = '';
+    if (exportBtn) exportBtn.disabled = true;
+    document.getElementById('lastTransaction').textContent = 'Open this dashboard from your GoHighLevel sub-account';
+    document.getElementById('overallCount').textContent = 'No location token';
+    return;
+  }
   const transactions = await fetchAllTransactions();
   if (token !== loadToken) return;
 
-  const accountEmpty = Array.isArray(transactions) && transactions.length === 0;
+  if (!Array.isArray(transactions)) {
+    setEmptyState(true);
+    tableTransactions = [];
+    const meta = document.getElementById('txFilterMeta');
+    const exportBtn = document.getElementById('exportCsv');
+    if (meta) meta.textContent = '';
+    if (exportBtn) exportBtn.disabled = true;
+    document.getElementById('lastTransaction').textContent = 'This dashboard link is not valid for this sub-account';
+    document.getElementById('overallCount').textContent = 'Could not load transactions';
+    return;
+  }
+
+  const accountEmpty = transactions.length === 0;
   setEmptyState(accountEmpty);
 
   const tasks = [loadStats(start, end, transactions)];
@@ -729,7 +776,7 @@ async function submitTransaction() {
   try {
     const res = await fetch(API_BASE + '/transactions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: locationHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
     });
     const data = await res.json();

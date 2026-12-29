@@ -28,9 +28,35 @@ const TransactionSchema = new mongoose.Schema({
   status: {
     type: String,
     default: null
+  },
+  locationId: {
+    type: String,
+    default: null,
+    index: true
+  },
+  invoiceNumber: {
+    type: String,
+    default: null
+  },
+  quarantined: {
+    type: Boolean,
+    default: false,
+    index: true
   }
 }, {
   timestamps: true
 });
+
+TransactionSchema.index({ locationId: 1, date: -1 });
+TransactionSchema.index(
+  { locationId: 1, invoiceNumber: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      invoiceNumber: { $type: 'string', $gt: '' },
+      quarantined: false
+    }
+  }
+);
 
 module.exports = mongoose.model('Transaction', TransactionSchema);

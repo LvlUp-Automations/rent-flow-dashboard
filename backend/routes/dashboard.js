@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const Transaction = require('../models/Transaction');
+const { requireLocationAuth } = require('../middleware/auth');
+const { scopedFilter } = require('../lib/scope');
 
 // Helper: get start and end of a period
 function getPeriodDates(period) {
@@ -32,15 +34,16 @@ function getPeriodDates(period) {
 }
 
 // GET /dashboard/location - Serve the HTML dashboard for GHL iframe
-router.get('/location', async (req, res) => {
+router.get('/location', requireLocationAuth, async (req, res) => {
   try {
-    const locationId = req.query.id || 'unknown';
+    const locationId = req.locationId;
+    const locationMatch = scopedFilter(locationId);
 
     // Fetch all stats
     async function getPeriodRevenue(period) {
       const { start, end } = getPeriodDates(period);
       const agg = await Transaction.aggregate([
-        { $match: { status: 'Completed', date: { $gte: start, $lte: end } } },
+        { $match: { status: 'Completed', ...locationMatch, date: { $gte: start, $lte: end } } },
         { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }
       ]);
       return agg[0] || { total: 0, count: 0 };
@@ -55,27 +58,27 @@ router.get('/location', async (req, res) => {
 
     // Overall
     const overallAgg = await Transaction.aggregate([
-      { $match: { status: 'Completed' } },
+      { $match: { status: 'Completed', ...locationMatch } },
       { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }
     ]);
     const overall = overallAgg[0] || { total: 0, count: 0 };
 
     // By product
     const byProduct = await Transaction.aggregate([
-      { $match: { status: 'Completed' } },
+      { $match: { status: 'Completed', ...locationMatch } },
       { $group: { _id: '$product', totalAmount: { $sum: '$amount' }, count: { $sum: 1 } } },
       { $sort: { totalAmount: -1 } }
     ]);
 
     // By type
     const byType = await Transaction.aggregate([
-      { $match: { status: 'Completed' } },
+      { $match: { status: 'Completed', ...locationMatch } },
       { $group: { _id: '$type', totalAmount: { $sum: '$amount' }, count: { $sum: 1 } } },
       { $sort: { totalAmount: -1 } }
     ]);
 
     // Recent transactions
-    const recentTx = await Transaction.find({ status: 'Completed' })
+    const recentTx = await Transaction.find({ status: 'Completed', ...locationMatch })
       .sort({ date: -1 })
       .limit(10);
 
@@ -86,7 +89,7 @@ router.get('/location', async (req, res) => {
     sixMonthsAgo.setHours(0, 0, 0, 0);
 
     const monthlyTrend = await Transaction.aggregate([
-      { $match: { status: 'Completed', date: { $gte: sixMonthsAgo } } },
+      { $match: { status: 'Completed', ...locationMatch, date: { $gte: sixMonthsAgo } } },
       {
         $group: {
           _id: { year: { $year: '$date' }, month: { $month: '$date' } },
